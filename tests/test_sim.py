@@ -1,0 +1,40 @@
+import time
+from uart_sim import UARTSim
+from typing import List
+
+def test_dce_write_one_char(sim_uart: List[UARTSim]):
+    dce_uart = sim_uart[0]
+    dte_uart = sim_uart[1]
+    dce_uart.set_rts()
+    assert dce_uart.wait_for_signal(dce_uart.get_cts, timeout=1) , "DCE did not set CTS"
+    dce_uart.send('A')
+    assert dte_uart.wait_for_signal(dte_uart.get_rts), "DTE did not set RTS"
+    dte_uart.set_cts()
+    time.sleep(.5)
+    received = dte_uart.receive()
+    assert received == 'A'
+    assert dte_uart.wait_for_signal(dte_uart.get_rts, False, .5), "DTE still setting RTS although data should be gone"
+
+def test_dce_write_pangram_char(sim_uart: List[UARTSim]):
+    dce_uart = sim_uart[0]
+    dte_uart = sim_uart[1]
+    dce_uart.set_rts()
+    assert dce_uart.wait_for_signal(dce_uart.get_cts, timeout=1) , "DCE did not set CTS"
+    test_message = r"THE QUICK BROWN FOX JUMPS OVER A LAZY DOG 123456789."
+    first_char = True
+    for ch in test_message:
+        dce_uart.send(ch)
+        time.sleep(0.01)
+        if first_char:
+            first_char = False
+            assert dte_uart.wait_for_signal(dte_uart.get_rts), "DTE did not set RTS"
+            dte_uart.set_cts()
+        result = ""
+    while True:
+        val = dte_uart.receive()
+        if val == 0 and not dte_uart.get_rts():
+            dte_uart.set_cts(False)
+            break
+        result += val  # if val is an int (e.g. byte value)
+    print(result)
+    assert result == test_message, f"{result} != test message"
