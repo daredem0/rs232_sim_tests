@@ -1,0 +1,19 @@
+cmake_minimum_required(VERSION 3.22)
+project(UART_RS232_MOCKS C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+set(SRC_PATH c/src)
+set(INC_PATH c/inc)
+
+
+# Common source file
+set(COMMON ${SRC_PATH}/uart_socket.c)
+
+# DCE binary
+add_executable(uart_mock_dce ${SRC_PATH}/uart_mock_dce.c ${COMMON})
+target_include_directories(uart_mock_dce PRIVATE ${INC_PATH})
+
+# DTE binary
+add_executable(uart_mock_dte ${SRC_PATH}/uart_mock_dte.c ${COMMON})
+target_include_directories(uart_mock_dte PRIVATE ${INC_PATH})
