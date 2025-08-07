@@ -1,85 +1,193 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <errno.h>
-#include <inttypes.h>
+#include <signal.h>
+#include <time.h>
+#include <poll.h>
 
-#define UART_MEM_FILE "/tmp/uart_dte_mem"
+#include "uart_common.h"
+
 #define UART_MEM_SIZE 128
+#define DTR_BIT 0x01   // MCR bit 0 (OUT)
+#define RTS_BIT 0x02   // MCR bit 1 (OUT)
+#define DSR_BIT 0x20   // MSR bit 5 (IN)
+#define CTS_BIT 0x10   // MSR bit 4 (IN)
+#define DCD_BIT 0x80   // MSR bit 7 (IN)
 
-// Mocked register layout based on AXI UART16550 + extensions
+#define TX_SOCKET "/tmp/dce_rx.sock"  // DTE → DCE
+#define RX_SOCKET "/tmp/dce_tx.sock"  // DTE ← DCE
+#define UART_FILE "/tmp/uart_dte_mem"
+
+volatile int running = 1;
+
+void handle_sigterm(int sig) {
+    running = 0;
+}
+
+// UART16550 register layout
 typedef volatile struct {
-    uint8_t RBR;     // 0x00 - Receiver Buffer Register (read)
-    uint8_t THR;     // 0x00 - Transmitter Holding Register (write)
-    uint8_t IER;     // 0x01 - Interrupt Enable Register
-    uint8_t IIR;     // 0x02 - Interrupt Identification Register (read)
-    uint8_t FCR;     // 0x02 - FIFO Control Register (write)
-    uint8_t LCR;     // 0x03 - Line Control Register
-    uint8_t MCR;     // 0x04 - Modem Control Register
-    uint8_t LSR;     // 0x05 - Line Status Register
-    uint8_t MSR;     // 0x06 - Modem Status Register
-    uint8_t SCR;     // 0x07 - Scratch Register
-
-    // Custom signal lines (mocked for serial extensions)
-    uint8_t RCK;     // 0x08
-    uint8_t TCK;     // 0x09
-    uint8_t XCK;     // 0x0A
+    uint8_t RBR;     // 0x00
+    uint8_t THR;     // 0x01
+    uint8_t IER;
+    uint8_t IIR;
+    uint8_t FCR;
+    uint8_t LCR;
+    uint8_t MCR;     // 0x06 - DTR/RTS (OUT)
+    uint8_t LSR;
+    uint8_t MSR;     // 0x08 - DSR/DCD/CTS (IN)
+    uint8_t SCR;
+    uint8_t RCK;
+    uint8_t TCK;
+    uint8_t XCK;
 } UART16550_Registers;
 
+typedef enum {
+    STATE_IDLE,
+    STATE_WAIT_DCD,
+    STATE_RECEIVING,
+    STATE_WAIT_CTS,
+    STATE_SENDING
+} DTEState;
+
+int connect_to_socket(const char *path) {
+    int sock = socket(AF_UNIX, SOCK_STREAM | O_NONBLOCK, 0);
+    if (sock < 0) {
+        perror("socket");
+        return -1;
+    }
+
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
+
+    while (connect(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        if (errno == ENOENT || errno == ECONNREFUSED) {
+            usleep(100000); // Wait and retry
+            printf("Waiting for connect to socket: %s\n", path);
+        } else {
+            perror("connect");
+            close(sock);
+            return -1;
+        }
+    }
+
+    printf("[DTE] Connected to socket: %s\n", path);
+    return sock;
+}
+
 int main() {
-    // Open or create shared memory file
-    int fd = open(UART_MEM_FILE, O_RDWR | O_CREAT, 0666);
+    signal(SIGTERM, handle_sigterm);
+
+    int fd = open(UART_FILE, O_RDWR | O_CREAT, 0666);
     if (fd < 0) {
-        perror("open");
-        exit(1);
+        perror("open uart file");
+        return 1;
     }
 
-    if (ftruncate(fd, UART_MEM_SIZE) != 0) {
-        perror("ftruncate");
-        exit(1);
-    }
-
-    UART16550_Registers *uart = (UART16550_Registers *) mmap(
-        NULL,
-        UART_MEM_SIZE,
-        PROT_READ | PROT_WRITE,
-        MAP_SHARED,
-        fd,
-        0
-    );
-
+    ftruncate(fd, UART_MEM_SIZE);
+    UART16550_Registers *uart = (UART16550_Registers *)mmap(NULL, UART_MEM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (uart == MAP_FAILED) {
         perror("mmap");
-        exit(1);
+        close(fd);
+        return 1;
     }
 
-    printf("UART mock DTE started. Waiting for data...\n");
+    printf("[DTE] UART mock started\n");
 
-    uint8_t prev_cts = 0;
-    uint8_t prev_thr = 0;
+    int rx_sock = connect_to_socket(RX_SOCKET); // for receiving
+    int tx_sock = connect_to_socket(TX_SOCKET); // for sending
 
-    while (1) {
-        // CTS bit is usually in MSR bit 4 (0x10)
-        uint8_t cts = uart->MSR & 0x10;
-        if (cts != prev_cts) {
-            printf("CTS changed: %s\n", cts ? "ON" : "OFF");
-            prev_cts = cts;
-        }
-
-        if (uart->THR != prev_thr) {
-            printf("Received data: 0x%02X (%c)\n", uart->RBR, uart->RBR);
-            prev_thr = uart->THR;
-
-            // Echo it back
-            uart->RBR = uart->THR;
-        }
-
-        usleep(100000); // 100 ms polling
+    if (tx_sock < 0 || rx_sock < 0) {
+        fprintf(stderr, "[DTE] Socket connection failed\n");
+        goto cleanup;
     }
 
+    DTEState state = STATE_IDLE;
+    char pending_data = 0;
+
+    while (running) {
+        uint8_t msr = uart->MSR;
+
+        // Handle DSR → DTR logic
+        if (msr & DSR_BIT) {
+            uart->MCR |= DTR_BIT;
+        } else {
+            uart->MCR &= ~DTR_BIT;
+        }
+
+        switch (state) {
+            case STATE_IDLE:
+                if (msr & DCD_BIT) {
+                    state = STATE_RECEIVING;
+                    printf("[DTE] DCD high — ready to receive\n");
+                } else {
+                    // Check RX socket for incoming data
+                    char ch;
+                    int n = read(rx_sock, &ch, 1);
+                    if (n > 0) {
+                        pending_data = ch;
+                        uart->MCR |= RTS_BIT;
+                        printf("[DTE] Received '%c' from socket, setting RTS\n", ch);
+                        state = STATE_WAIT_CTS;
+                    }
+                }
+                break;
+
+            case STATE_RECEIVING:       
+                if (uart->THR != 0) {
+                    char ch = uart->THR;
+                    printf("[DTE] Received from UART: '%c'\n", ch);
+                    uart->THR = 0;
+                }
+                break;
+
+            case STATE_WAIT_CTS:
+                if (msr & CTS_BIT) {
+                    struct pollfd pfd;
+                    pfd.fd = rx_sock;
+                    pfd.events = POLLIN; 
+                    do{
+                        uart->RBR = pending_data;
+                        printf("[DTE] CTS high — sending '%c'\n", pending_data);
+                        int poll_result = poll(&pfd, 1, 500); // Wait up to 500ms
+                        if (poll_result > 0 && (pfd.revents & POLLIN)) {
+                            char ch;
+                            int n = read(rx_sock, &ch, 1);
+                            if (n > 0 ){
+                                pending_data = n;
+                            }
+                            else{
+                                pending_data = 0;
+                            }
+                        }
+                    }
+                    while(pending_data > 0);
+                    uart->MCR &= ~RTS_BIT;
+                    state = STATE_IDLE;
+                }
+                break;
+
+            default:
+                state = STATE_IDLE;
+                break;
+        }
+
+        usleep(10000); // 10ms polling
+    }
+
+cleanup:
+    close(tx_sock);
+    close(rx_sock);
+    munmap((void *)uart, UART_MEM_SIZE);
+    close(fd);
+    printf("[DTE] Exiting cleanly\n");
     return 0;
 }
