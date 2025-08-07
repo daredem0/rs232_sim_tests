@@ -34,6 +34,10 @@ class UARTSim:
     THR = 0x01
     MCR = 0x06  # Modem Control (DTR, RTS)
     MSR = 0x08  # Modem Status (CTS, DSR, DCD)
+    READ_REG = 13
+    WRITE_REG = 14
+    TX_READY = 15
+    RX_READY = 16
 
     # Bit masks
     BIT_DTR = 0x01  # MCR
@@ -90,8 +94,20 @@ class UARTSim:
     def send(self, ch):
         self.write_reg(self.THR, ord(ch))
 
+    def _dump_registers(self):
+        for offset in range(0, 16):
+            print("Offset: ", offset, self.read_reg(offset))
+
     def receive(self):
-        return chr(self.read_reg(self.RBR))
+        while self.read_reg(self.TX_READY) != 1:
+            #self._dump_registers()
+            time.sleep(.5)
+            print("TX not ready")
+
+        read =  chr(self.read_reg(self.WRITE_REG))
+        print("Read: ", read)
+        self.write_reg(self.TX_READY, 0)
+        return read
     
     def wait_for_signal(self, get_func, expected=True, timeout=0.6, poll_interval=0.01):
         deadline = time.time() + timeout

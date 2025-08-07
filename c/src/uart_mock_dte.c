@@ -5,9 +5,12 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <poll.h>
+#include <string.h>
+#include <stdbool.h>
 
 #include "uart_common.h"
 #include "uart_socket.h"
+#include "ringbuffer.h"
 
 volatile int running = 1;
 
@@ -20,6 +23,9 @@ typedef enum {
     STATE_RECEIVING,
     STATE_WAIT_CTS
 } DTEState;
+
+// FIFO size
+#define FIFO_CAPACITY 64
 
 int main() {
     signal(SIGTERM, handle_sigterm);
@@ -47,6 +53,13 @@ int main() {
         fprintf(stderr, "[DTE] Failed to connect to sockets\n");
         goto cleanup;
     }
+
+    // === Initialize Ringbuffers ===
+    uint8_t tx_buf[FIFO_CAPACITY];  // what we transmit
+    uint8_t rx_buf[FIFO_CAPACITY];  // what we receive
+    Ringbuffer tx_fifo, rx_fifo;
+    RbInit(&tx_fifo, tx_buf, FIFO_CAPACITY, sizeof(uint8_t));
+    RbInit(&rx_fifo, rx_buf, FIFO_CAPACITY, sizeof(uint8_t));
 
     DTEState state = STATE_IDLE;
     char pending_data = 0;
@@ -79,24 +92,24 @@ int main() {
                 break;
 
             case STATE_RECEIVING:
-                if (uart->THR != 0) {
-                    char ch = uart->THR;
-                    printf("[DTE] UART → '%c'\n", ch);
-                    uart->THR = 0;
+                // Poll FIFO instead of THR
+                if (RbPopFront(&tx_fifo, &pending_data) == 0) {
+                    printf("[DTE] TX FIFO → '%c'\n", pending_data);
+                    write(tx_sock, &pending_data, 1);
                 }
                 break;
 
             case STATE_WAIT_CTS:
                 if (msr & CTS_BIT) {
                     struct pollfd pfd = { .fd = rx_sock, .events = POLLIN };
-                    do {
-                        uart->RBR = pending_data;
-                        printf("[DTE] CTS high — sending '%c'\n", pending_data);
+                    while(pending_data > 0){
+                        RbPushBack(&rx_fifo, &pending_data);
                         int poll_result = poll(&pfd, 1, 500);
                         if (poll_result > 0 && (pfd.revents & POLLIN)) {
                             char ch;
                             int n = read(rx_sock, &ch, 1);
                             if (n > 0) {
+                                printf("[DTE] CTS high — queued '%c' to RX FIFO\n", pending_data);
                                 pending_data = ch;
                             } else {
                                 pending_data = 0;
@@ -104,9 +117,18 @@ int main() {
                         } else {
                             pending_data = 0;
                         }
-                    } while (pending_data > 0);
-                    uart->MCR &= ~RTS_BIT;
-                    state = STATE_IDLE;
+                    }
+                    if (rx_fifo.count > 0){
+                        printf("rx_fifo.count: %zu", rx_fifo.count);
+                        if(!uart->TX_READY){
+                            RbPopFront(&rx_fifo, &uart->WRITE_REG);
+                            uart->TX_READY = 0x01;
+                        }
+                    }
+                    else{
+                        uart->MCR &= ~RTS_BIT;
+                        state = STATE_IDLE;
+                    }
                 }
                 break;
         }

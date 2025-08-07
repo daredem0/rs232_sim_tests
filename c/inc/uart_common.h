@@ -27,6 +27,10 @@ typedef volatile struct {
     uint8_t RCK;
     uint8_t TCK;
     uint8_t XCK;
+    uint8_t READ_REG;   // 0x13
+    uint8_t WRITE_REG;  // 0x14
+    uint8_t TX_READY;   // 0x15
+    uint8_t RX_READY;   // 0x16
 } UART16550_Registers;
 
 // Shared memory file paths

@@ -8,7 +8,7 @@ set(INC_PATH c/inc)
 
 
 # Common source file
-set(COMMON ${SRC_PATH}/uart_socket.c)
+set(COMMON ${SRC_PATH}/uart_socket.c ${SRC_PATH}/ringbuffer.c)
 
 # DCE binary
 add_executable(uart_mock_dce ${SRC_PATH}/uart_mock_dce.c ${COMMON})
