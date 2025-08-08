@@ -91,19 +91,27 @@ class UARTSim:
 
     # ========== DATA ==========
 
-    def send(self, ch):
-        self.write_reg(self.THR, ord(ch))
+    def send(self, ch):        
+        while self.read_reg(self.RX_READY) == 1:
+            #self._dump_registers()
+            time.sleep(.001)
+            #print("RX not yet cleared")
+        print(f"Writing {ord(ch)} to register")
+        self.write_reg(self.READ_REG, ord(ch))
+        self.write_reg(self.RX_READY, 1)
 
     def _dump_registers(self):
         for offset in range(0, 16):
             print("Offset: ", offset, self.read_reg(offset))
 
-    def receive(self):
+    def receive(self, timeout=2.0):
+        start = time.time()
         while self.read_reg(self.TX_READY) != 1:
             #self._dump_registers()
-            time.sleep(.5)
-            print("TX not ready")
-
+            time.sleep(.001)
+            #print("TX not ready")
+            if time.time() - start >= timeout:
+                return 0
         read =  chr(self.read_reg(self.WRITE_REG))
         print("Read: ", read)
         self.write_reg(self.TX_READY, 0)

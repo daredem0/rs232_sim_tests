@@ -119,7 +119,6 @@ int main() {
                         }
                     }
                     if (rx_fifo.count > 0){
-                        printf("rx_fifo.count: %zu", rx_fifo.count);
                         if(!uart->TX_READY){
                             RbPopFront(&rx_fifo, &uart->WRITE_REG);
                             uart->TX_READY = 0x01;

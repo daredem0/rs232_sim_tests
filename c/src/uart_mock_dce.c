@@ -5,9 +5,12 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <time.h>
+#include <string.h>
+#include <poll.h>
 
 #include "uart_common.h"
 #include "uart_socket.h"
+#include "ringbuffer.h"
 
 volatile int running = 1;
 
@@ -16,9 +19,11 @@ void handle_sigterm(int sig) {
 }
 
 typedef enum {
-    STATE_WAIT_RTS,
-    STATE_READY
+    STATE_IDLE,
+    STATE_TX
 } DCEState;
+
+#define FIFO_CAPACITY 64
 
 int main() {
     signal(SIGTERM, handle_sigterm);
@@ -57,8 +62,15 @@ int main() {
     close(tx_server);
     close(rx_server);
 
+    // Initialize ringbuffers
+    uint8_t tx_buf[FIFO_CAPACITY];
+    uint8_t rx_buf[FIFO_CAPACITY];
+    Ringbuffer tx_fifo, rx_fifo;
+    RbInit(&tx_fifo, tx_buf, FIFO_CAPACITY, sizeof(uint8_t));
+    RbInit(&rx_fifo, rx_buf, FIFO_CAPACITY, sizeof(uint8_t));
+
     uart->MSR &= ~(DSR_BIT | CTS_BIT);
-    DCEState state = STATE_WAIT_RTS;
+    DCEState state = STATE_IDLE;
     struct timespec cts_delay = {0, 100 * 1000000}; // 100 ms
 
     while (running) {
@@ -71,32 +83,52 @@ int main() {
             uart->MSR &= ~DSR_BIT;
         }
 
+        // RX socket → RX FIFO
+        // char rx_ch;
+        // int n = read(rx_sock, &rx_ch, 1);
+        // if (n > 0) {
+        //     RbPushBackWrap(&rx_fifo, &rx_ch);
+        //     printf("[DCE] Received '%c' from DTE, queued in RX FIFO\n", rx_ch);
+        // }
+        struct pollfd pfd = { .fd = rx_sock, .events = POLLIN };
+
         switch (state) {
-            case STATE_WAIT_RTS:
+            case STATE_IDLE:
                 if (mcr & RTS_BIT) {
                     printf("[DCE] RTS high — delay, then assert CTS\n");
                     nanosleep(&cts_delay, NULL);
                     uart->MSR |= CTS_BIT;
-                    state = STATE_READY;
+                    state = STATE_TX;
                 }
                 break;
 
-            case STATE_READY:
-                if (uart->THR != 0) {
-                    char ch = uart->THR;
-                    write(tx_sock, &ch, 1);
-                    printf("[DCE] TX ← '%c'\n", ch);
-                    uart->THR = 0;
+            case STATE_TX:
+                // TX FIFO → DTE
+                uint8_t ch;
+                if(mcr & RTS_BIT){
+                    if(uart->RX_READY){
+                        printf("[DCE] RX_READY set, reading byte from READ_REG %u\n", uart->READ_REG);
+                        ch = uart->READ_REG;
+                        RbPushBack(&rx_fifo, &ch);
+                        uart->RX_READY = 0;
+                    }
                 }
+                if (rx_fifo.count > 0){
+                    uint8_t val; 
+                    RbPopFront(&rx_fifo, &val);
+                    write(tx_sock, &ch, 1);
+                    printf("[DCE] TX sending %c via socket to DTE\n", val);
+                }
+
+                // When RTS is low, reset CTS and wait again
                 if (!(mcr & RTS_BIT)) {
                     uart->MSR &= ~CTS_BIT;
-                    printf("[DCE] RTS deasserted, CTS low\n");
-                    state = STATE_WAIT_RTS;
+                    printf("[DCE] RTS deasserted, setting CTS low\n");
+                    state = STATE_IDLE;
                 }
                 break;
         }
-
-        usleep(1000);
+        usleep(10000); // Polling delay
     }
 
 cleanup:
@@ -108,4 +140,5 @@ cleanup:
     close(fd);
     printf("[DCE] Exiting cleanly\n");
     return 0;
+
 }

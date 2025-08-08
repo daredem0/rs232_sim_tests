@@ -63,6 +63,7 @@ int create_unix_server_socket(const char *path) {
 }
 
 int accept_unix_socket(int server_fd) {
+    printf("Waiting for connect on %d\n", server_fd);
     int client_fd = accept(server_fd, NULL, NULL);
     if (client_fd < 0) {
         perror("accept");
