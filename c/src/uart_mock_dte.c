@@ -17,13 +17,35 @@ int main() {
     setup_signal_handler();
 
     int fd = open(UART_FILE_DTE, O_RDWR | O_CREAT, 0666);
-    ftruncate(fd, UART_MEM_SIZE);
+    if (fd < 0) {
+        perror("open");
+        exit(EXIT_FAILURE);
+    }
+
+    if (ftruncate(fd, UART_MEM_SIZE) < 0) {
+        perror("ftruncate");
+        exit(EXIT_FAILURE);
+    }
+
     UART16550_Registers *uart = mmap(NULL, UART_MEM_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (uart == MAP_FAILED) {
+        perror("mmap");
+        exit(EXIT_FAILURE);
+    }
 
     LOG("[DTE] UART mock started");
 
     int rx_sock = connect_to_unix_socket(SOCKET_PATH_DTE_RX);
+    if (rx_sock < 0) {
+        perror("connect_to_unix_socket");
+        exit(EXIT_FAILURE);
+    }
+
     int tx_sock = connect_to_unix_socket(SOCKET_PATH_DTE_TX);
+    if (tx_sock < 0) {
+        perror("connect_to_unix_socket");
+        exit(EXIT_FAILURE);
+    }
 
     uint8_t tx_buf[FIFO_CAPACITY], rx_buf[FIFO_CAPACITY];
     Ringbuffer tx_fifo, rx_fifo;
@@ -50,14 +72,28 @@ int main() {
                         uart->MCR |= RTS_BIT;
                         LOG("[DTE] Socket → '%c', RTS set", ch);
                         state = STATE_TX;
+                    } else if (n == 0) {
+                        LOG("[DTE] RX socket closed");
+                        state = STATE_IDLE;
                     }
                 }
                 break;
 
             case STATE_RECEIVING:
-                if (RbPopFront(&tx_fifo, &pending_data) == 0) {
-                    write(tx_sock, &pending_data, 1);
-                    LOG("[DTE] TX FIFO → socket '%c'", pending_data);
+                if(msr & DCD_BIT) {
+                    if(uart->RX_READY){
+                        uart->RX_READY = 0;
+                        RbPushBack(&rx_fifo, &uart->READ_REG);
+                        LOG("[DTE] RX_READY: pushed '%c' to RX FIFO", uart->READ_REG);
+                    }
+                    if (RbPopFront(&rx_fifo, &pending_data) == 0) {
+                        write(tx_sock, &pending_data, 1);
+                        LOG("[DTE] TX FIFO → socket '%c'", pending_data);
+                    }
+                }
+                if(!msr & DCD_BIT){
+                    state = STATE_IDLE;
+                    LOG("[DTE] DCD deasserted, idle");
                 }
                 break;
 
@@ -65,13 +101,15 @@ int main() {
                 if (msr & CTS_BIT) {
                     struct pollfd pfd = { .fd = rx_sock, .events = POLLIN };
                     while (pending_data > 0) {
-                        RbPushBack(&rx_fifo, &pending_data);
+                        RbPushBack(&tx_fifo, &pending_data);
                         if (poll(&pfd, 1, 500) > 0) {
                             char ch;
-                            if (read(rx_sock, &ch, 1) > 0) {
+                            int n = read(rx_sock, &ch, 1);
+                            if (n > 0) {
                                 pending_data = ch;
                                 LOG("[DTE] CTS high — RX socket → '%c'", ch);
-                            } else {
+                            } else if (n == 0) {
+                                LOG("[DTE] RX socket closed");
                                 pending_data = 0;
                             }
                         } else {
@@ -79,9 +117,9 @@ int main() {
                         }
                     }
 
-                    if (rx_fifo.count > 0) {
+                    if (tx_fifo.count > 0) {
                         if (!uart->TX_READY) {
-                            RbPopFront(&rx_fifo, &uart->WRITE_REG);
+                            RbPopFront(&tx_fifo, &uart->WRITE_REG);
                             uart->TX_READY = 1;
                         }
                     } else {

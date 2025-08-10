@@ -60,7 +60,8 @@ int main() {
             case STATE_RX: {
                 char ch;
                 int n;
-                while ((n = read(rx_sock, &ch, 1)) > 0) {
+                while (poll(&pfd, 1, 50) > 0) {
+                    n = read(rx_sock, &ch, 1);
                     RbPushBack(&tx_fifo, &ch);
                     LOG("[DCE] RX socket → queued '%c' to TX FIFO", ch);
                 }
@@ -72,8 +73,8 @@ int main() {
                     }
                 } else {
                     uart->MSR &= ~DCD_BIT;
+                    state = STATE_IDLE;
                 }
-                state = STATE_IDLE;
                 break;
             }
 

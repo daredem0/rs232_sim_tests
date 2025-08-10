@@ -2,7 +2,7 @@ import time
 from uart_sim import UARTSim
 from typing import List
 
-def test_dce_write_one_char(sim_uart: List[UARTSim]):
+def test_tx_write_one_char(sim_uart: List[UARTSim]):
     dce_uart = sim_uart[0]
     dte_uart = sim_uart[1]
     dce_uart.set_rts()
@@ -16,7 +16,20 @@ def test_dce_write_one_char(sim_uart: List[UARTSim]):
     assert received == 'A'
     assert dte_uart.wait_for_signal(dte_uart.get_rts, False, .5), "DTE still setting RTS although data should be gone"
 
-def test_dce_write_pangram_char(sim_uart: List[UARTSim]):
+def test_rx_write_one_char(sim_uart: List[UARTSim]):
+    dce_uart = sim_uart[0]
+    dte_uart = sim_uart[1]
+    dte_uart.set_dcd()
+    dte_uart._dump_registers()
+    time.sleep(.5)
+    dte_uart.send('A')
+    assert dce_uart.wait_for_signal(dce_uart.get_dcd, timeout=5), "DCE did not set DCD"
+    received = dce_uart.receive()
+    print("Received: ", received)
+    assert received == 'A'
+    assert dce_uart.wait_for_signal(dce_uart.get_dcd, False, .5), "DCE still setting DCD although data should be gone"
+
+def test_tx_write_pangram_char(sim_uart: List[UARTSim]):
     dce_uart = sim_uart[0]
     dte_uart = sim_uart[1]
     dce_uart.set_rts()

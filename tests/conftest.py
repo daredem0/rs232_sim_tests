@@ -53,7 +53,7 @@ def sim_uart():
     proc_dce, dce_uart = _setup_dce()
     proc_dte, dte_uart = _setup_dte()
     yield [dce_uart, dte_uart]
-    #_teardown_dce(dce_uart, proc_dce)
+    _teardown_dce(dce_uart, proc_dce)
     _teardown_dte(dte_uart, proc_dte)
 
 
