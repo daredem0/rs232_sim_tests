@@ -1,0 +1,101 @@
+# =====================================
+# Python
+# =====================================
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.venv
+env/
+venv/
+pip-wheel-metadata/
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+.mypy_cache/
+.pytest_cache/
+.tox/
+.coverage
+coverage.xml
+htmlcov/
+*.pyo
+
+# =====================================
+# C / C++
+# =====================================
+# Compiled object files, static & shared libs
+*.o
+*.obj
+*.lo
+*.slo
+*.ko
+*.elf
+*.a
+*.lib
+*.la
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.out
+*.app
+*.i*  # preprocessed files
+*.d   # dependency files
+
+# =====================================
+# Make
+# =====================================
+# Common make build folders/files
+*.mk
+Makefile.in
+
+# =====================================
+# CMake
+# =====================================
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+# If you export compile_commands.json for tooling, comment the above line.
+
+# Common build directories
+build/
+build-*/
+bin/
+lib/
+
+# =====================================
+# Logs & temp
+# =====================================
+*.log
+*.tmp
+*.swp
+*.swo
+*.DS_Store
+Thumbs.db
+
+# =====================================
+# IDE / Editor specific
+# =====================================
+# VSCode
+.vscode/
+# CLion / JetBrains
+.idea/
+# Eclipse
+.project
+.cproject
+.settings/
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# =====================================
+# Other
+# =====================================
+# Generated documentation
+docs/_build/
