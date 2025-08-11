@@ -2,9 +2,22 @@ import pytest
 import subprocess
 import os
 import time
+import datetime
+from pathlib import Path
+
 from uart_sim import UARTSim
 
 BIN_DIR = "./build/bin"  # or wherever your C mock binaries are
+UART_MOCK_DCE_NAME = "uart_mock_dce"
+UART_MOCK_DTE_NAME = "uart_mock_dte"
+UART_MOCK_DCE_PATH = Path("/tmp/uart_dce_mem")
+UART_MOCK_DTE_PATH = Path("/tmp/uart_dte_mem")
+
+def pytest_configure(config):
+    today = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    Path("logs").mkdir(exist_ok=True)
+    log_filename = f"logs/rs232test-{today}.log"
+    config.option.log_file = log_filename
 
 def start_uart_mock(binary_name, memfile):
     # Ensure clean memory file
@@ -24,10 +37,10 @@ def _setup_generic(name: str, path: str):
     return proc, uart
 
 def _setup_dce():
-    return _setup_generic("uart_mock_dce", "/tmp/uart_dce_mem")
+    return _setup_generic(UART_MOCK_DCE_NAME, UART_MOCK_DCE_PATH)
 
 def _setup_dte():
-    return _setup_generic("uart_mock_dte", "/tmp/uart_dte_mem")
+    return _setup_generic(UART_MOCK_DTE_NAME, UART_MOCK_DTE_PATH)
 
 def _teardown_generic(uart: UARTSim, proc: subprocess.Popen):
     uart.set_cts(False)
@@ -67,16 +80,8 @@ def dce_uart():
 
 @pytest.fixture
 def dte_uart():
-    memfile = "/tmp/uart_dte_mem"
-    #proc = start_uart_mock("dte_mock", memfile)
-    uart = UARTSim(memfile)
-    yield uart
-    uart.set_cts(False)
-    uart.set_rts(False)
-    uart.set_dtr(False)
-    uart.set_dsr(False)
-    uart.close()
-    #proc.terminate()
-    #proc.wait()
-    # if os.path.exists(memfile):
-    #     os.remove(memfile)
+    proc_dce, dce_uart = _setup_dce()
+    proc_dte, dte_uart = _setup_dte()
+    yield dte_uart
+    _teardown_dce(dce_uart, proc_dce)
+    _teardown_dte(dte_uart, proc_dte)

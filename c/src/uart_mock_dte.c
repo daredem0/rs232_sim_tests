@@ -56,7 +56,11 @@ int main() {
     char pending_data = 0;
 
     while (running) {
-        update_dsr(uart);
+        if (uart->MSR & DSR_BIT) {
+            uart->MCR |= DTR_BIT;
+        } else {
+            uart->MCR &= ~DTR_BIT;
+        }        
         uint8_t msr = uart->MSR;
 
         switch (state) {
@@ -73,7 +77,6 @@ int main() {
                         LOG("[DTE] Socket → '%c', RTS set", ch);
                         state = STATE_TX;
                     } else if (n == 0) {
-                        LOG("[DTE] RX socket closed");
                         state = STATE_IDLE;
                     }
                 }

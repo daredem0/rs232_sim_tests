@@ -40,7 +40,11 @@ int main() {
     DCEState state = STATE_IDLE;
 
     while (running) {
-        update_dsr(uart);
+        if (uart->MCR & DTR_BIT) {
+            uart->MSR |= DSR_BIT;
+        } else {
+            uart->MSR &= ~DSR_BIT;
+        }
         uint8_t mcr = uart->MCR;
 
         struct pollfd pfd = { .fd = rx_sock, .events = POLLIN };
